@@ -1,12 +1,12 @@
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, ConfigDict
-from sqlalchemy import Column, DateTime, String, func, select
+from pydantic import BaseModel, ConfigDict, Field, datetime
+from sqlalchemy import Column, DateTime, String, func, select, Float, Enum, ForeignKey
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine,async_sessionmaker
 from sqlalchemy.orm import sessionmaker, declarative_base
-from typing import List
+import enum
 
 app = FastAPI()
 
@@ -38,7 +38,6 @@ class User(Base):                  # SQLAlchemy table (matches the existing "use
     created_at = Column("createdAt", DateTime, nullable=False, default=func.now())
     updated_at = Column("updatedAt", DateTime, nullable=False, default=func.now(), onupdate=func.now())
 
-
 # Pydantic schemas (for API request/response data)
 class UserCreate(BaseModel):       # what the client sends
     name: str
@@ -52,6 +51,43 @@ class UserOut(BaseModel):          # what you send back (no password)
     email: str
 
 
+# Expenses
+
+class ExpenseType(str, enum.Enum):
+    INCOME = "INCOME"
+    EXPENSE = "EXPENSE"
+
+class Expenses(Base):
+    __tablename__ = "expenses"
+    
+    id = Column(String, primary_key=True, default=lambda: uuid4().hex)
+    title = Column(String(100), nullable=True)
+    amount = Column(Float, nullable=False)
+    category = Column(String(50), nullable=False)
+    type = Column(Enum(ExpenseType, name="ExpenseType"), nullable=False)
+    note= Column(String, nullable=True)
+    userId = Column("userId",String, ForeignKey("users.id", ondelete="CASCADE"))
+    created_at = Column("createdAt", DateTime, nullable=False, default=func.now())
+    updated_at = Column("updatedAt", DateTime, nullable=False, default=func.now(), onupdate=func.now())
+    
+class ExpensesCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+    amount: float = Field(gt=0)
+    category: str = Field(min_length=1, max_length=50)
+    type: ExpenseType
+    note: str | None = None
+    user_id: str
+class ExpensesOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    title: str 
+    amount: float 
+    category: str 
+    type: ExpenseType
+    note: str | None 
+    user_id: str
+    created_at: datetime
+    
+
 
 
 @app.get("/users", response_model=list[UserOut])
@@ -59,7 +95,18 @@ async def get_users():
     async with db_session() as session:
         result = await session.execute(select(User))
         return result.scalars().all()
-
+    
+@app.get("/users/{user_id}",response_model=UserOut)
+async def get_user(user_id: str):
+    async with db_session() as session:
+        stmt = select(User).where(User.id == user_id)
+        result = await session.execute(stmt)
+        user = result.scalar_one_or_none()
+        if user is None:
+            raise HTTPException(status_code=404,
+               detail="User not found!")
+        return user
+        
 
 @app.post("/users", response_model=UserOut)
 async def create_user(user: UserCreate):
@@ -77,7 +124,7 @@ async def create_user(user: UserCreate):
             await session.rollback()
             raise HTTPException(status_code=409, detail="Email already registered")
         await session.refresh(db_user)        # load the generated user
-        return {"user created with id": db_user.id}
+        return db_user  
     
     
 @app.post("/users/bulk", response_model=list[UserOut], status_code=201)
