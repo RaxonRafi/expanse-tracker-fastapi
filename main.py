@@ -1,5 +1,4 @@
 from uuid import uuid4
-
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, datetime
 from sqlalchemy import Column, DateTime, String, func, select, Float, Enum, ForeignKey
