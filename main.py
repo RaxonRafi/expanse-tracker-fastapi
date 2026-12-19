@@ -4,15 +4,16 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import Column, DateTime, String, func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
+from sqlalchemy.ext.asyncio import create_async_engine,async_sessionmaker
 from sqlalchemy.orm import sessionmaker, declarative_base
+from typing import List
 
 app = FastAPI()
 
 # database connection
 
 engine = create_async_engine("postgresql+asyncpg://postgres:123456789@localhost:5432/expense_tracker_db", echo=True)
-db_session = sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+db_session = async_sessionmaker(engine, expire_on_commit=False)
 
 
 @app.get("/db-check")
@@ -75,5 +76,21 @@ async def create_user(user: UserCreate):
         except IntegrityError:
             await session.rollback()
             raise HTTPException(status_code=409, detail="Email already registered")
-        await session.refresh(db_user)        # load the generated id
-        return db_user
+        await session.refresh(db_user)        # load the generated user
+        return {"user created with id": db_user.id}
+    
+    
+@app.post("/users/bulk", response_model=list[UserOut], status_code=201)
+async def create_bulk_users(data: list[UserCreate]):
+    async with db_session() as session:
+        users = [User(**eachUser.model_dump())
+                 for eachUser in data]
+        session.add_all(users)
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise HTTPException(status_code=409, detail="One or more emails are already registered")
+        return users
+        
+    
