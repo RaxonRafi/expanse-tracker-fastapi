@@ -1,11 +1,12 @@
 from uuid import uuid4
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, datetime
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Column, DateTime, String, func, select, Float, Enum, ForeignKey
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine,async_sessionmaker
 from sqlalchemy.orm import sessionmaker, declarative_base
 import enum
+from datetime import datetime
 
 app = FastAPI()
 
@@ -75,15 +76,16 @@ class ExpensesCreate(BaseModel):
     category: str = Field(min_length=1, max_length=50)
     type: ExpenseType
     note: str | None = None
-    user_id: str
+    userId: str
 class ExpensesOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+    id: str
     title: str 
     amount: float 
     category: str 
     type: ExpenseType
     note: str | None 
-    user_id: str
+    userId: str
     created_at: datetime
     
 
@@ -95,10 +97,10 @@ async def get_users():
         result = await session.execute(select(User))
         return result.scalars().all()
     
-@app.get("/users/{user_id}",response_model=UserOut)
-async def get_user(user_id: str):
+@app.get("/users/{userId}",response_model=UserOut)
+async def get_user(userId: str):
     async with db_session() as session:
-        stmt = select(User).where(User.id == user_id)
+        stmt = select(User).where(User.id == userId)
         result = await session.execute(stmt)
         user = result.scalar_one_or_none()
         if user is None:
@@ -139,4 +141,44 @@ async def create_bulk_users(data: list[UserCreate]):
             raise HTTPException(status_code=409, detail="One or more emails are already registered")
         return users
         
+@app.get("/expenses", response_model=list[ExpensesOut])
+async def get_expenses():
+    async with db_session() as session:
+        result = await session.execute(select(Expenses))
+        return result.scalars().all()
+
+@app.get("/expenses/{expense_id}",response_model=ExpensesOut)
+async def get_expense(expense_id: str):
+    async with db_session() as session:
+        stmt = select(Expenses).where(Expenses.id == expense_id)
+        result = await session.execute(stmt)
+        expense = result.scalar_one_or_none()
+        if expense is None:
+            raise HTTPException(status_code=404,
+               detail="Expense not found!")
+        return expense
     
+@app.post("/expenses", response_model=ExpensesOut)
+async def create_expense(expense: ExpensesCreate):
+    async with db_session() as session:
+        db_expense = Expenses(**expense.model_dump())
+        session.add(db_expense)
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise HTTPException(status_code=409, detail="Failed to create expense")
+        await session.refresh(db_expense)
+        return db_expense
+@app.post("/expenses/bulk", response_model=list[ExpensesOut], status_code=201)
+async def create_bulk_expenses(data: list[ExpensesCreate]):
+    async with db_session() as session:
+        expenses = [Expenses(**eachExpense.model_dump())
+                 for eachExpense in data]
+        session.add_all(expenses)
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise HTTPException(status_code=409, detail="Failed to create one or more expenses")
+        return expenses
