@@ -108,7 +108,6 @@ async def get_user(userId: str):
                detail="User not found!")
         return user
         
-
 @app.post("/users", response_model=UserOut)
 async def create_user(user: UserCreate):
     async with db_session() as session:
@@ -126,7 +125,6 @@ async def create_user(user: UserCreate):
             raise HTTPException(status_code=409, detail="Email already registered")
         await session.refresh(db_user)        # load the generated user
         return db_user  
-    
     
 @app.post("/users/bulk", response_model=list[UserOut], status_code=201)
 async def create_bulk_users(data: list[UserCreate]):
@@ -170,6 +168,7 @@ async def create_expense(expense: ExpensesCreate):
             raise HTTPException(status_code=409, detail="Failed to create expense")
         await session.refresh(db_expense)
         return db_expense
+    
 @app.post("/expenses/bulk", response_model=list[ExpensesOut], status_code=201)
 async def create_bulk_expenses(data: list[ExpensesCreate]):
     async with db_session() as session:
