@@ -1,12 +1,14 @@
-from uuid import uuid4
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Column, DateTime, String, func, select, Float, Enum, ForeignKey
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import create_async_engine,async_sessionmaker
-from sqlalchemy.orm import sessionmaker, declarative_base
 import enum
 from datetime import datetime
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import (Column, DateTime, Enum, Float, ForeignKey, String,
+                        func, select, update)
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm import declarative_base, sessionmaker
 
 app = FastAPI()
 
@@ -77,19 +79,33 @@ class ExpensesCreate(BaseModel):
     type: ExpenseType
     note: str | None = None
     userId: str
+class ExpensesUpdate(BaseModel):
+    title: str | None = Field(default=None,min_length=1, max_length=100)
+    amount: float | None = Field(default=None,gt=0)
+    category: str | None = Field( default=None,min_length=1, max_length=50)
+    type: ExpenseType | None = Field(default=None)
+    note: str | None = Field(default=None)
+    userId: str | None = Field(default=None)
 class ExpensesOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
-    title: str 
+    title: str | None
     amount: float 
     category: str 
     type: ExpenseType
     note: str | None 
     userId: str
     created_at: datetime
-    
-
-
+class ExpensesUpdateOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str 
+    title: str | None
+    amount: float | None
+    category: str | None
+    type: ExpenseType | None
+    note: str | None
+    userId: str | None
+    created_at: datetime
 
 @app.get("/users", response_model=list[UserOut])
 async def get_users():
@@ -181,3 +197,27 @@ async def create_bulk_expenses(data: list[ExpensesCreate]):
             await session.rollback()
             raise HTTPException(status_code=409, detail="Failed to create one or more expenses")
         return expenses
+
+@app.patch("/expenses/{expense_id}", response_model=ExpensesOut)
+async def update_expense(expense_id: str, expense_update: ExpensesUpdate):
+    async with db_session() as session:
+        stmt = select(Expenses).where(Expenses.id == expense_id)
+        result = await session.execute(stmt)
+        expense = result.scalar_one_or_none()
+        if expense is None:
+            raise HTTPException(status_code=404, detail="Expense not found")
+        
+        await session.execute(
+            update(Expenses)
+            .where(Expenses.id == expense_id)
+            .values(**expense_update.model_dump(exclude_unset=True))
+        )
+        
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise HTTPException(status_code=409, detail="Failed to update expense")
+        
+        await session.refresh(expense)
+        return expense
