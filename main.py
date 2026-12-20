@@ -2,13 +2,14 @@ import enum
 from datetime import datetime
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import (Column, DateTime, Enum, Float, ForeignKey, String,
                         func, select, update)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
+import math
 
 app = FastAPI()
 
@@ -98,7 +99,18 @@ class ExpensesOut(BaseModel):
     note: str | None 
     userId: str
     created_at: datetime
+class PageMeta(BaseModel):
+    page: int
+    size: int
+    total: int
+    total_pages: int
+    next_page: int | None
+    prev_page: int | None
 
+class ExpensesPage(BaseModel):
+    data: list[ExpensesOut]
+    metadata: PageMeta
+    
 @app.get("/users", response_model=list[UserOut])
 async def get_users():
     async with db_session() as session:
@@ -147,11 +159,31 @@ async def create_bulk_users(data: list[UserCreate]):
             raise HTTPException(status_code=409, detail="One or more emails are already registered")
         return users
         
-@app.get("/expenses", response_model=list[ExpensesOut])
-async def get_expenses():
+@app.get("/expenses", response_model=ExpensesPage)
+async def get_expenses(
+    page: int = Query(1, ge=1),
+    size: int = Query(20, ge=1, le=100)
+ 
+):
     async with db_session() as session:
-        result = await session.execute(select(Expenses))
-        return result.scalars().all()
+        offset = (page - 1) * size
+        total = await session.scalar(select(func.count()).select_from(Expenses))
+        result = await session.execute(select(Expenses)
+                    .order_by(Expenses.created_at.desc())
+                    .offset(offset)
+                    .limit(size))
+        total_pages = math.ceil(total / size)  # Placeholder for total pages calculation
+        return ExpensesPage(
+            data=result.scalars().all(),
+            metadata=PageMeta(
+                page=page,
+                size=size,
+                total=total,
+                total_pages=total_pages,
+                next_page=page + 1 if page < total_pages else None,
+                prev_page=page - 1 if page > 1 else None
+            )
+        )
 
 @app.get("/expenses/{expense_id}",response_model=ExpensesOut)
 async def get_expense(expense_id: str):
@@ -247,4 +279,20 @@ async def update_expense(expense_id: str, expense_update: ExpensesUpdate):
         await session.refresh(expense)
         return expense
     
+@app.delete("/expenses/{expense_id}", status_code=204)
+async def delete_expense(expense_id: str):
+    async with db_session() as session:
+        stmt = select(Expenses).where(Expenses.id == expense_id)
+        result = await session.execute(stmt)
+        expense = result.scalar_one_or_none()
+        if expense is None:
+            raise HTTPException(status_code=404, detail="Expense not found")
+        
+        await session.delete(expense)
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise HTTPException(status_code=409, detail="Failed to delete expense")
+        
         
