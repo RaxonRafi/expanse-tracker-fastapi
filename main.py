@@ -85,7 +85,9 @@ class ExpensesUpdate(BaseModel):
     category: str | None = Field( default=None,min_length=1, max_length=50)
     type: ExpenseType | None = Field(default=None)
     note: str | None = Field(default=None)
-    userId: str | None = Field(default=None)
+class ExpensesBulkUpdate(ExpensesUpdate):
+    id: str
+
 class ExpensesOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
@@ -95,16 +97,6 @@ class ExpensesOut(BaseModel):
     type: ExpenseType
     note: str | None 
     userId: str
-    created_at: datetime
-class ExpensesUpdateOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: str 
-    title: str | None
-    amount: float | None
-    category: str | None
-    type: ExpenseType | None
-    note: str | None
-    userId: str | None
     created_at: datetime
 
 @app.get("/users", response_model=list[UserOut])
@@ -197,7 +189,40 @@ async def create_bulk_expenses(data: list[ExpensesCreate]):
             await session.rollback()
             raise HTTPException(status_code=409, detail="Failed to create one or more expenses")
         return expenses
-
+    
+@app.patch("/expenses/bulk", response_model=list[ExpensesOut])
+async def update_bulk_expenses(expense_updates: list[ExpensesBulkUpdate]):
+    if not expense_updates:
+        raise HTTPException(status_code=400, detail="No expenses provided")
+    
+    async with db_session() as session:
+        ids = [item.id for item in expense_updates]
+        result = await session.execute(select(Expenses).where(Expenses.id.in_(ids)))
+        found = {e.id: e for e in result.scalars()}
+        missing = set(ids) - found.keys()
+        
+        if missing:
+            raise HTTPException(status_code=404, detail=f"Expenses not found: {sorted(missing)}")
+        updated_expenses = []
+        for item in expense_updates:
+            expense = found[item.id]
+            data = item.model_dump(exclude_unset=True, exclude={"id"})
+            
+            for field, value in data.items():
+                setattr(expense, field, value)
+            updated_expenses.append(expense)
+                
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise HTTPException(status_code=409, detail="Failed to update one or more expenses")
+        
+        for expense in updated_expenses:
+            await session.refresh(expense)
+        
+        return updated_expenses
+    
 @app.patch("/expenses/{expense_id}", response_model=ExpensesOut)
 async def update_expense(expense_id: str, expense_update: ExpensesUpdate):
     async with db_session() as session:
@@ -221,3 +246,5 @@ async def update_expense(expense_id: str, expense_update: ExpensesUpdate):
         
         await session.refresh(expense)
         return expense
+    
+        
