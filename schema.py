@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 import enum
 from datetime import datetime
 
@@ -28,12 +28,36 @@ class ExpensesCreate(BaseModel):
     note: str | None = None
     userId: str
     
+    @field_validator("type", mode="before")
+    def validate_type(cls, value):
+        if isinstance(value, str):
+            value = value.upper()
+            if value not in ExpenseType.__members__:
+                raise ValueError(f"Invalid expense type: {value}")
+            return ExpenseType[value]
+        elif isinstance(value, ExpenseType):
+            return value
+        else:
+            raise ValueError(f"Invalid expense type: {value}")
+
 class ExpensesUpdate(BaseModel):
     title: str | None = Field(default=None,min_length=1, max_length=100)
     amount: float | None = Field(default=None,gt=0)
     category: str | None = Field( default=None,min_length=1, max_length=50)
     type: ExpenseType | None = Field(default=None)
     note: str | None = Field(default=None)
+    
+    @field_validator("type", mode="before")
+    def validate_type(cls, value):
+        if isinstance(value, str):
+            value = value.upper()
+            if value not in ExpenseType.__members__:
+                raise ValueError(f"Invalid expense type: {value}")
+            return ExpenseType[value]
+        elif isinstance(value, ExpenseType):
+            return value
+        else:
+            raise ValueError(f"Invalid expense type: {value}")
     
 class ExpensesBulkUpdate(ExpensesUpdate):
     id: str
