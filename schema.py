@@ -6,7 +6,7 @@ from datetime import datetime
 class UserCreate(BaseModel):       # what the client sends
     name: str
     email: EmailStr
-    password: str
+    password: str = Field(min_length=8, max_length=128)
 
 class UserOut(BaseModel):          # what you send back (no password)
     model_config = ConfigDict(from_attributes=True)
